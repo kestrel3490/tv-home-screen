@@ -15,10 +15,15 @@ html,body{width:100%;height:100%;overflow:hidden;background:#0b0e1a;color:#f4efe
 .row{position:absolute;left:4vw;display:flex}
 #apps{top:51vh}#films{top:74.5vh}
 h2{position:absolute;left:4vw;top:70.2vh;font-size:2.2vh;font-weight:400;color:#cfc8bb}
-.tile{width:17.5vw;height:16vh;margin-right:1.4vw;border-radius:1.4vh;padding:2vh 1.3vw;display:flex;flex-direction:column;justify-content:flex-end;border:.45vh solid transparent;transition:transform .15s;position:relative}
+.tile{width:17.5vw;height:16vh;margin-right:1.4vw;border-radius:1.4vh;padding:2vh 1.3vw;display:flex;flex-direction:column;justify-content:flex-end;border:.45vh solid transparent;transition:transform .08s;position:relative}
 .tile strong{font-size:3.2vh;font-weight:600}.tile span{font-size:1.9vh;margin-top:.4vh}
-.film{width:9.1vw;height:22vh;margin-right:1.1vw;border-radius:1vh;background:#1b2033 center/cover;border:.45vh solid transparent;transition:transform .15s;flex-shrink:0}
+.film{position:relative;width:9.1vw;height:22vh;margin-right:1.1vw;border-radius:1vh;background:#1b2033 center/cover;border:.45vh solid transparent;transition:transform .08s;flex-shrink:0}
 .on{border-color:#ffc36b;transform:scale(1.06)}
+.press{transform:scale(.95);border-color:#fff;background-color:#fff!important;color:#0b0e1a!important}
+.press:after{content:"";position:absolute;left:0;bottom:0;width:100%;height:1vh;background:#ffc36b;transform-origin:left;animation:load 10s cubic-bezier(.1,.6,.4,1) forwards}
+.film.press:after{height:1.4vh}
+@keyframes load{from{transform:scaleX(.08)}to{transform:scaleX(.96)}}
+.busy .tile,.busy .film{opacity:.3}.busy .press{opacity:1}
 #toast{position:absolute;right:4vw;bottom:5vh;background:#f4efe6;color:#0b0e1a;font-size:2.4vh;padding:1.8vh 1.6vw;border-radius:1vh;display:none;max-width:40vw}
 </style></head><body>
 <div id="bg"></div><div id="bg2"></div><div id="shade"></div>
@@ -30,13 +35,15 @@ h2{position:absolute;left:4vw;top:70.2vh;font-size:2.2vh;font-weight:400;color:#
 (function () {
   var API = 'http://127.0.0.1:8097', onTV = location.port === '8081';
   var APPS = [
-    { id: 'xbox', name: 'Xbox', sub: 'Switch to HDMI', bg: '#1d6b3a', fg: '#eafbe9' },
-    { id: 'tube', name: 'YouTube', sub: 'Without ads', bg: '#a3262a', fg: '#fff0ec' },
-    { id: 'stremio', name: 'Stremio', sub: 'Films and series', bg: '#5a45b0', fg: '#f2eeff' },
-    { id: 'youtube', name: 'YouTube app', sub: 'The normal one, as a backup', bg: '#2a3148', fg: '#dfe4f2' }];
+    { id: 'xbox', name: 'Xbox', sub: 'Switch to HDMI', bg: '#1d6b3a', fg: '#ffffff' },
+    { id: 'tube', name: 'YouTube', sub: 'Without ads', bg: '#a3262a', fg: '#ffffff' },
+    { id: 'stremio', name: 'Stremio', sub: 'Films and series', bg: '#7a3b52', fg: '#ffffff' },
+    { id: 'youtube', name: 'YouTube app', sub: 'The normal one, as a backup', bg: '#3a3a3a', fg: '#ffffff' }];
   var films = [], tube = null, ws = null, row = 0, col = [0, 0], front = 0, busy = false, tt, $ = function (i) { return document.getElementById(i); };
   function el(cls, parent) { var e = document.createElement('div'); e.className = cls; parent.appendChild(e); return e; }
   function toast(s, ms) { $('toast').textContent = s; $('toast').style.display = 'block'; clearTimeout(tt); tt = setTimeout(function () { $('toast').style.display = 'none'; }, ms || 5000); }
+  var mem = {}; try { mem = JSON.parse(localStorage.getItem('tvHome')) || {}; } catch (e) {}
+  function keep(k, v) { mem[k] = v; try { localStorage.setItem('tvHome', JSON.stringify(mem)); } catch (e) {} }
   function getJSON(u, ok, bad) {
     var x = new XMLHttpRequest(); x.open('GET', u); x.timeout = 12000;
     x.onload = function () { var j; try { j = JSON.parse(x.responseText); } catch (e) { return bad && bad(); } ok(j); };
@@ -50,26 +57,38 @@ h2{position:absolute;left:4vw;top:70.2vh;font-size:2.2vh;font-weight:400;color:#
 
   // Weather for the TV's rough location
   function sky(c) { return c === 0 ? 'Clear' : c < 3 ? 'Partly cloudy' : c === 3 ? 'Cloudy' : c < 50 ? 'Fog' : c < 60 ? 'Drizzle' : c < 70 ? 'Rain' : c < 80 ? 'Snow' : c < 83 ? 'Showers' : c < 90 ? 'Snow showers' : 'Thunderstorm'; }
+  function showWeather() {
+    var w = mem.w; if (!w || Date.now() - w.at > 7200000) return;
+    var b = document.createElement('b'); b.textContent = w.t + '\u00b0'; $('weather').textContent = ''; $('weather').appendChild(b); $('weather').appendChild(document.createTextNode(sky(w.c)));
+  }
   function weather() {
     getJSON('https://get.geojs.io/v1/ip/geo.json', function (g) {
       getJSON('https://api.open-meteo.com/v1/forecast?latitude=' + (+g.latitude).toFixed(1) + '&longitude=' + (+g.longitude).toFixed(1) + '&current=temperature_2m,weather_code', function (w) {
-        if (!w.current) return; var b = document.createElement('b'); b.textContent = Math.round(w.current.temperature_2m) + '\u00b0';
-        $('weather').textContent = ''; $('weather').appendChild(b); $('weather').appendChild(document.createTextNode(sky(w.current.weather_code)));
+        if (w.current) { keep('w', { t: Math.round(w.current.temperature_2m), c: w.current.weather_code, at: Date.now() }); showWeather(); }
       });
     });
   }
 
   // Popular films from Stremio's public catalogue
   function safe(u) { return /^https:\/\/[^"'()\\\s]+$/.test(u || '') ? u : ''; }
+  function showFilms(list) {
+    films = list; $('films').textContent = '';
+    films.forEach(function (m) { el('film', $('films')).style.backgroundImage = 'url("' + safe(m.poster) + '")'; });
+    $('fh').style.display = films.length ? 'block' : 'none'; col[1] = Math.min(col[1], Math.max(0, films.length - 1)); if (!films.length) row = 0;
+    draw(); if (row === 0 && films[0]) back(films[0]);
+  }
   function loadFilms() {
+    if (mem.f && mem.f.length) showFilms(mem.f);
     getJSON('https://v3-cinemeta.strem.io/catalog/movie/top.json', function (j) {
-      films = (j.metas || []).filter(function (m) { return safe(m.poster); }).slice(0, 8); $('films').textContent = '';
-      films.forEach(function (m) { el('film', $('films')).style.backgroundImage = 'url("' + safe(m.poster) + '")'; });
-      $('fh').style.display = films.length ? 'block' : 'none'; draw(); if (row === 0 && films[0]) back(films[0]);
+      var list = (j.metas || []).filter(function (m) { return safe(m.poster); }).slice(0, 8).map(function (m) {
+        return { name: m.name, poster: m.poster, background: m.background, releaseInfo: m.releaseInfo, imdbRating: m.imdbRating, genres: m.genres || m.genre }; });
+      if (list.length && JSON.stringify(list) !== JSON.stringify(mem.f)) { keep('f', list); if (!busy) showFilms(list); }
     });
   }
   var shown = '';
-  function back(m) {
+  var bt;
+  function back(m) { clearTimeout(bt); bt = setTimeout(function () { load(m); }, 350); }
+  function load(m) {
     var u = safe(m.background); if (!u || u === shown) return; shown = u;
     var i = new Image(); i.onload = function () { if (shown !== u) return; var a = front ? $('bg') : $('bg2'), b = front ? $('bg2') : $('bg'); a.style.backgroundImage = 'url("' + u + '")'; a.style.opacity = 1; b.style.opacity = 0; front = front ? 0 : 1; }; i.src = u;
   }
@@ -85,35 +104,42 @@ h2{position:absolute;left:4vw;top:70.2vh;font-size:2.2vh;font-weight:400;color:#
     };
   }
 
+  var guard;
+  function begin(name, ms) { busy = true; document.body.className = 'busy'; draw(); $('title').textContent = 'Opening ' + name + '\u2026'; $('sub').textContent = ''; clearTimeout(guard); guard = setTimeout(finish, ms); }
+  function finish() { clearTimeout(guard); if (!busy) return; busy = false; document.body.className = ''; draw(); }
+  function openTube(tries) {
+    if (!busy) return;
+    if (!tube || !ws || ws.readyState !== 1) { if (tries > 40) { finish(); return toast('TizenTube is not ready. Try again in a few seconds.'); } return setTimeout(function () { openTube(tries + 1); }, 250); }
+    (tube.keys || []).forEach(function (k) { try { tizen.tvinputdevice.registerKey(k); } catch (e) {} });
+    ws.send(JSON.stringify({ type: 5, payload: tube })); if (!tube.evaluateScriptOnDocumentStart) location.href = tube.appPath;
+  }
   function open(id, name) {
-    if (busy) return; if (!onTV) return toast('Preview: this opens ' + name + ' on the TV');
-    if (id === 'tube') {
-      if (!tube || !ws || ws.readyState !== 1) return toast('TizenTube is not ready yet. Try again in a few seconds.');
-      (tube.keys || []).forEach(function (k) { try { tizen.tvinputdevice.registerKey(k); } catch (e) {} });
-      ws.send(JSON.stringify({ type: 5, payload: tube })); if (!tube.evaluateScriptOnDocumentStart) location.href = tube.appPath; return;
-    }
-    busy = true; toast('Opening ' + name + '\u2026', 30000);
+    if (busy) return; begin(name, onTV ? 35000 : 4000);
+    if (!onTV) return;
+    if (id === 'tube') return setTimeout(function () { openTube(0); }, 60);
     var x = new XMLHttpRequest(); x.open('POST', API + '/open/' + id); x.timeout = 32000;
-    x.onloadend = function () { busy = false; var j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} if (j.ok) $('toast').style.display = 'none'; else toast(j.error || name + ' did not open. Try again.'); };
+    x.onloadend = function () { var j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} if (j.ok) { clearTimeout(guard); guard = setTimeout(finish, 6000); } else { finish(); toast(j.error || name + ' did not open. Try again.'); } };
     x.send();
   }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) finish(); });
 
   function draw() {
-    [$('apps').children, $('films').children].forEach(function (list, r) { for (var i = 0; i < list.length; i++) list[i].className = (r ? 'film' : 'tile') + (r === row && i === col[r] ? ' on' : ''); });
+    [$('apps').children, $('films').children].forEach(function (list, r) { for (var i = 0; i < list.length; i++) list[i].className = (r ? 'film' : 'tile') + (r === row && i === col[r] ? (busy ? ' press' : ' on') : ''); });
     var a = APPS[col[0]], f = films[col[1]];
     if (row === 0) { $('title').textContent = a.name; $('sub').textContent = a.sub; }
     else { $('title').textContent = f.name; $('sub').textContent = [f.releaseInfo, f.imdbRating ? 'IMDb ' + f.imdbRating : '', (f.genres || f.genre || []).slice(0, 3).join(', ')].filter(Boolean).join('  \u00b7  '); back(f); }
   }
   document.addEventListener('keydown', function (e) {
+    if (busy) { e.preventDefault(); return; }
     var k = e.keyCode, len = row ? films.length : APPS.length;
     if (k === 37) col[row] = Math.max(0, col[row] - 1); else if (k === 39) col[row] = Math.min(len - 1, col[row] + 1);
     else if (k === 38) row = 0; else if (k === 40) { if (films.length) row = 1; }
     else if (k === 13) { if (row) open('stremio', 'Stremio'); else open(APPS[col[0]].id, APPS[col[0]].name); }
     else if (k === 10009 || k === 27) { if (row) row = 0; else history.back(); } else return;
-    e.preventDefault(); draw();
+    e.preventDefault(); if (!busy) draw();
   });
 
   APPS.forEach(function (a) { var t = el('tile', $('apps')), n = document.createElement('strong'), s = document.createElement('span'); t.style.background = a.bg; t.style.color = a.fg; n.textContent = a.name; s.textContent = a.sub; t.appendChild(n); t.appendChild(s); });
-  draw(); tick(); setInterval(tick, 5000); weather(); setInterval(weather, 1800000); loadFilms(); if (onTV) connect();
+  draw(); tick(); setInterval(tick, 5000); showWeather(); weather(); setInterval(weather, 1800000); loadFilms(); if (onTV) connect();
 })();
 </script></body></html>
