@@ -33,9 +33,9 @@ function viaNetwork(id, mayAsk, done) {
   r.end();
 }
 
-function frame(text) {
+function frame(text, op) {
   var data = Buffer.from(text), mask = crypto.randomBytes(4), head;
-  if (data.length < 126) head = Buffer.from([0x81, 0x80 | data.length]);
+  if (data.length < 126) head = Buffer.from([0x80 | (op || 1), 0x80 | data.length]);
   else head = Buffer.from([0x81, 0xFE, data.length >> 8, data.length & 255]);
   for (var i = 0; i < data.length; i++) data[i] ^= mask[i % 4];
   return Buffer.concat([head, mask, data]);
@@ -49,17 +49,18 @@ function pressKey(key, done) {
   var timer = setTimeout(function () { end('Choose Allow on the TV, then try again'); }, 30000);
   // The certificate is self-signed; this connection never leaves the TV.
   var s = tls.connect({ host: '127.0.0.1', port: 8002, rejectUnauthorized: false }, function () {
-    s.write('GET /api/v2/channels/samsung.remote.control?name=' + Buffer.from('Home screen').toString('base64') +
+    s.write('GET /api/v2/channels/samsung.remote.control?name=' + Buffer.from('TVHome').toString('base64') +
       (token ? '&token=' + encodeURIComponent(token) : '') + ' HTTP/1.1\r\nHost: 127.0.0.1:8002\r\nUpgrade: websocket\r\n' +
       'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ' + crypto.randomBytes(16).toString('base64') + '\r\n\r\n');
   });
-  s.on('error', function () { end('The remote service did not answer'); });
+  s.on('error', function (e) { end('Remote service: ' + (e && e.code || 'no answer')); });
   s.on('close', function () { end('The TV closed the connection'); });
   s.on('data', function (d) {
     buf = Buffer.concat([buf, d]);
     if (!open) {
       var at = buf.indexOf('\r\n\r\n'); if (at < 0) return;
-      if (buf.toString('utf8', 0, at).indexOf(' 101 ') < 0) return end('The TV refused the connection');
+      var first = buf.toString('utf8', 0, at).split('\r\n')[0];
+      if (first.indexOf(' 101') < 0) return end('Remote service: ' + first.slice(0, 60));
       open = true; buf = buf.slice(at + 4);
     }
     while (buf.length >= 2) {
@@ -68,9 +69,10 @@ function pressKey(key, done) {
       else if (n === 127) return end('Unexpected answer from the TV');
       if (buf.length < off + n) return;
       var text = buf.toString('utf8', off, off + n), msg; buf = buf.slice(off + n);
+      if (op === 9) { s.write(frame(text, 10)); continue; }   // keep-alive: answer it, or the TV hangs up
       if (op !== 1) continue;
       try { msg = JSON.parse(text); } catch (e) { continue; }
-      if (msg.event === 'ms.channel.unauthorized') return end('Not allowed on the TV');
+      if (msg.event === 'ms.channel.unauthorized') return end('The TV did not allow TVHome. Check the connected devices list on the TV.');
       if (msg.event === 'ms.channel.connect') {
         if (msg.data && msg.data.token) try { fs.writeFileSync(TOKEN_FILE, JSON.stringify({ token: String(msg.data.token) }), { mode: 384 }); } catch (e) {}
         if (!key) return end(null);
