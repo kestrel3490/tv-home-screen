@@ -3,14 +3,33 @@
 var http = require('http'), tls = require('tls'), fs = require('fs'), crypto = require('crypto');
 var PORT = 8097, TOKEN_FILE = '/home/owner/share/tv-home-token.json';
 var ORIGINS = ['http://127.0.0.1:8081', 'http://localhost:8081'];
-var APPS = { stremio: 'IkWsFHtOY9.Stremio', youtube: '111299001912' };
+// For each app: the ids to try inside the TV, and the id for the TV's network service (the backup way)
+var APPS = {
+  stremio: { ids: ['IkWsFHtOY9.Stremio'], net: 'IkWsFHtOY9.Stremio' },
+  youtube: { ids: ['9Ur5IzDKqV.TizenYouTube', '111299001912'], net: '111299001912' }
+};
 
-function openApp(id, done) {
+/* First ask the TV directly. If that fails, use its network service, which may first need your permission. */
+function openApp(app, done) {
+  var left = app.ids.slice();
+  (function next() {
+    if (typeof tizen === 'undefined' || !tizen.application || !left.length) return viaNetwork(app.net, true, done);
+    var id = left.shift(), answered = false;
+    function once(f) { return function () { if (!answered) { answered = true; f(); } }; }
+    try { tizen.application.launch(id, once(function () { done(null); }), once(next)); } catch (e) { once(next)(); }
+  })();
+}
+function viaNetwork(id, mayAsk, done) {
+  var over = false; function end(err) { if (!over) { over = true; done(err); } }
   var r = http.request({ host: '127.0.0.1', port: 8001, method: 'POST', path: '/api/v2/applications/' + id }, function (res) {
-    res.resume(); res.on('end', function () { done(res.statusCode === 200 ? null : 'The TV answered ' + res.statusCode); });
+    res.resume(); res.on('end', function () {
+      if (res.statusCode === 200) return end(null);
+      if (res.statusCode === 401 && mayAsk) return pressKey(null, function (err) { if (err) end(err); else viaNetwork(id, false, end); });
+      end('The TV answered ' + res.statusCode);
+    });
   });
   r.setTimeout(15000, function () { r.abort(); });
-  r.on('error', function () { done('The TV did not answer'); });
+  r.on('error', function () { end('The TV did not answer'); });
   r.end();
 }
 
@@ -22,7 +41,7 @@ function frame(text) {
   return Buffer.concat([head, mask, data]);
 }
 
-/* Presses one remote button through the TV's own remote service. The TV asks to allow this once. */
+/* Presses one remote button (or, without a key, only asks for permission) through the TV's own remote service. The TV asks to allow this once. */
 function pressKey(key, done) {
   var token = '', buf = Buffer.alloc(0), open = false, finished = false;
   try { token = JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8')).token || ''; } catch (e) {}
@@ -54,6 +73,7 @@ function pressKey(key, done) {
       if (msg.event === 'ms.channel.unauthorized') return end('Not allowed on the TV');
       if (msg.event === 'ms.channel.connect') {
         if (msg.data && msg.data.token) try { fs.writeFileSync(TOKEN_FILE, JSON.stringify({ token: String(msg.data.token) }), { mode: 384 }); } catch (e) {}
+        if (!key) return end(null);
         s.write(frame(JSON.stringify({ method: 'ms.remote.control', params: { Cmd: 'Click', DataOfCmd: key, Option: 'false', TypeOfRemote: 'SendRemoteKey' } })));
         setTimeout(function () { end(null); }, 700);
       }
