@@ -1,6 +1,7 @@
 /* Runs on the TV inside TizenBrew. Lets the home screen open apps and switch to HDMI.
    Only reachable from the TV itself (127.0.0.1). Written for old Node versions. */
 var http = require('http'), tls = require('tls'), fs = require('fs'), crypto = require('crypto');
+var VERSION = '1.2.0', TIZENBREW = 'xvvl3S1bvH.TizenBrewStandalone', VIEWER = 'org.tizen.tv-viewer';
 var PORT = 8097, TOKEN_FILE = '/home/owner/share/tv-home-token.json';
 var ORIGINS = ['http://127.0.0.1:8081', 'http://localhost:8081'];
 // For each app: the ids to try inside the TV, and the id for the TV's network service (the backup way)
@@ -9,15 +10,48 @@ var APPS = {
   youtube: { ids: ['9Ur5IzDKqV.TizenYouTube', '111299001912'], net: '111299001912' }
 };
 
+function launch(id, done) {                              // done(true) when the TV accepted it
+  var answered = false; function once(v) { if (!answered) { answered = true; done(v); } }
+  if (typeof tizen === 'undefined' || !tizen.application) return once(false);
+  try { tizen.application.launch(id, function () { once(true); }, function () { once(false); }); } catch (e) { once(false); }
+}
 /* First ask the TV directly. If that fails, use its network service, which may first need your permission. */
 function openApp(app, done) {
   var left = app.ids.slice();
   (function next() {
-    if (typeof tizen === 'undefined' || !tizen.application || !left.length) return viaNetwork(app.net, true, done);
-    var id = left.shift(), answered = false;
-    function once(f) { return function () { if (!answered) { answered = true; f(); } }; }
-    try { tizen.application.launch(id, once(function () { done(null); }), once(next)); } catch (e) { once(next)(); }
+    if (!left.length) return viaNetwork(app.net, true, done);
+    launch(left.shift(), function (ok) { if (ok) done(null); else next(); });
   })();
+}
+/* The TV's own viewer shows the input that was used last, normally the Xbox. Otherwise press the HDMI button. */
+function openXbox(done) { launch(VIEWER, function (ok) { if (ok) done(null); else pressKey('KEY_HDMI', done); }); }
+
+/* When the app you opened is closed, come back to the home screen instead of Samsung's menu.
+   Does nothing if you opened something else in the meantime. */
+var watching = 0;
+function comeBack(ids, home) {
+  var me = ++watching, seen = false, before = null, tries = 0;
+  if (!home || typeof tizen === 'undefined' || !tizen.application || !tizen.application.getAppsContext) return;
+  (function look() {
+    if (me !== watching) return;
+    try { tizen.application.getAppsContext(function (list) {
+      if (me !== watching) return;
+      var now = list.map(function (c) { return c.appId; }), open = ids.some(function (i) { return now.indexOf(i) >= 0; });
+      if (open) { seen = true; before = now; }
+      else if (seen) {
+        if (now.some(function (i) { return before.indexOf(i) < 0 && i !== TIZENBREW; })) return;
+        return goHome(home);
+      } else if (++tries > 15) return;                    // the TV does not list this app, so it cannot be followed
+      setTimeout(look, 2000);
+    }, function () {}); } catch (e) {}
+  })();
+}
+function goHome(home) {
+  var cut = home.indexOf('/'), data = JSON.stringify({ moduleType: home.slice(0, cut), moduleName: home.slice(cut + 1), args: '' });
+  try {
+    tizen.application.launchAppControl(new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/view', null, null, null,
+      [new tizen.ApplicationControlData('module', [data])]), TIZENBREW, function () {}, function () {});
+  } catch (e) {}
 }
 function viaNetwork(id, mayAsk, done) {
   var over = false; function end(err) { if (!over) { over = true; done(err); } }
@@ -91,11 +125,14 @@ var server = http.createServer(function (req, res) {
   }
   function result(err) { send(err ? 502 : 200, { ok: !err, error: err || undefined }); }
   if (!ok) return send(403, { ok: false });               // only the home screen may use this
-  if (req.method === 'GET' && req.url === '/ping') return send(200, { ok: true });
+  if (req.method === 'GET' && req.url === '/ping') return send(200, { ok: true, version: VERSION });
   if (req.method !== 'POST') return send(404, { ok: false });
-  if (req.url === '/open/xbox') return pressKey('KEY_HDMI', result);
-  var m = /^\/open\/([a-z]+)$/.exec(req.url);
-  if (m && APPS.hasOwnProperty(m[1])) return openApp(APPS[m[1]], result);
+  var part = req.url.split('?home='), home = '';
+  try { home = decodeURIComponent(part[1] || ''); } catch (e) {}
+  if (!/^(gh|npm)\/[\w.@\/-]{3,120}$/.test(home)) home = '';
+  if (part[0] === '/open/xbox') { watching++; return openXbox(result); }
+  var m = /^\/open\/([a-z]+)$/.exec(part[0]);
+  if (m && APPS.hasOwnProperty(m[1])) return openApp(APPS[m[1]], function (err) { result(err); if (!err) comeBack(APPS[m[1]].ids, home); });
   send(404, { ok: false });
 });
 server.on('error', function () {});                       // already running from an earlier start
