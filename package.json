@@ -1,0 +1,11 @@
+{
+  "name": "tv-home-screen",
+  "version": "1.0.0",
+  "description": "My own TV home screen: Xbox, YouTube without ads, Stremio, clock and weather.",
+  "packageType": "app",
+  "appName": "Home",
+  "appPath": "app/index.html",
+  "serviceFile": "service/service.js",
+  "keys": [],
+  "license": "MIT"
+}
