@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Home</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#0b0e1a;color:#f4efe6;font-family:"SamsungOne","Helvetica Neue",Arial,sans-serif}
+#bg,#bg2{position:absolute;top:0;left:0;width:100%;height:100%;background-size:cover;background-position:center 20%;opacity:0;transition:opacity 1.2s}
+#shade{position:absolute;top:0;left:0;width:100%;height:100%;background:linear-gradient(90deg,rgba(11,14,26,.94) 0%,rgba(11,14,26,.62) 45%,rgba(11,14,26,.18) 100%),linear-gradient(0deg,#0b0e1a 14%,rgba(11,14,26,.15) 62%)}
+#top{position:absolute;top:5vh;left:4vw;right:4vw;display:flex;justify-content:space-between;align-items:flex-start}
+#clock{font-size:11vh;line-height:.9;font-weight:300;letter-spacing:-.03em}
+#date{font-size:2.7vh;margin-top:1.8vh;color:#cfc8bb}
+#weather{text-align:right;font-size:2.7vh;color:#cfc8bb}#weather b{display:block;font-size:5.4vh;font-weight:300;color:#f4efe6;line-height:1.1}
+#info{position:absolute;left:4vw;top:30vh;width:44vw;height:19vh}
+#title{font-size:4.6vh;line-height:1.1;font-weight:600;max-height:10.2vh;overflow:hidden}
+#sub{font-size:2.3vh;line-height:1.4;margin-top:1.4vh;color:#cfc8bb;max-height:6.6vh;overflow:hidden}
+.row{position:absolute;left:4vw;display:flex}
+#apps{top:51vh}#films{top:74.5vh}
+h2{position:absolute;left:4vw;top:70.2vh;font-size:2.2vh;font-weight:400;color:#cfc8bb}
+.tile{width:17.5vw;height:16vh;margin-right:1.4vw;border-radius:1.4vh;padding:2vh 1.3vw;display:flex;flex-direction:column;justify-content:flex-end;border:.45vh solid transparent;transition:transform .15s;position:relative}
+.tile strong{font-size:3.2vh;font-weight:600}.tile span{font-size:1.9vh;margin-top:.4vh}
+.film{width:9.1vw;height:22vh;margin-right:1.1vw;border-radius:1vh;background:#1b2033 center/cover;border:.45vh solid transparent;transition:transform .15s;flex-shrink:0}
+.on{border-color:#ffc36b;transform:scale(1.06)}
+#toast{position:absolute;right:4vw;bottom:5vh;background:#f4efe6;color:#0b0e1a;font-size:2.4vh;padding:1.8vh 1.6vw;border-radius:1vh;display:none;max-width:40vw}
+</style></head><body>
+<div id="bg"></div><div id="bg2"></div><div id="shade"></div>
+<div id="top"><div><div id="clock"></div><div id="date"></div></div><div id="weather"></div></div>
+<div id="info"><div id="title"></div><div id="sub"></div></div>
+<div id="apps" class="row"></div><h2 id="fh" style="display:none">Popular films. Press OK to open Stremio</h2><div id="films" class="row"></div>
+<div id="toast"></div>
+<script>
+(function () {
+  var API = 'http://127.0.0.1:8097', onTV = location.port === '8081';
+  var APPS = [
+    { id: 'xbox', name: 'Xbox', sub: 'Switch to HDMI', bg: '#1d6b3a', fg: '#eafbe9' },
+    { id: 'tube', name: 'YouTube', sub: 'Without ads', bg: '#a3262a', fg: '#fff0ec' },
+    { id: 'stremio', name: 'Stremio', sub: 'Films and series', bg: '#5a45b0', fg: '#f2eeff' },
+    { id: 'youtube', name: 'YouTube app', sub: 'The normal one, as a backup', bg: '#2a3148', fg: '#dfe4f2' }];
+  var films = [], tube = null, ws = null, row = 0, col = [0, 0], front = 0, busy = false, tt, $ = function (i) { return document.getElementById(i); };
+  function el(cls, parent) { var e = document.createElement('div'); e.className = cls; parent.appendChild(e); return e; }
+  function toast(s, ms) { $('toast').textContent = s; $('toast').style.display = 'block'; clearTimeout(tt); tt = setTimeout(function () { $('toast').style.display = 'none'; }, ms || 5000); }
+  function getJSON(u, ok, bad) {
+    var x = new XMLHttpRequest(); x.open('GET', u); x.timeout = 12000;
+    x.onload = function () { var j; try { j = JSON.parse(x.responseText); } catch (e) { return bad && bad(); } ok(j); };
+    x.onerror = x.ontimeout = function () { if (bad) bad(); }; x.send();
+  }
+
+  // Clock
+  var D = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], M = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function tick() { var d = new Date(); $('clock').textContent = two(d.getHours()) + ':' + two(d.getMinutes()); $('date').textContent = D[d.getDay()] + ' ' + d.getDate() + ' ' + M[d.getMonth()]; }
+
+  // Weather for the TV's rough location
+  function sky(c) { return c === 0 ? 'Clear' : c < 3 ? 'Partly cloudy' : c === 3 ? 'Cloudy' : c < 50 ? 'Fog' : c < 60 ? 'Drizzle' : c < 70 ? 'Rain' : c < 80 ? 'Snow' : c < 83 ? 'Showers' : c < 90 ? 'Snow showers' : 'Thunderstorm'; }
+  function weather() {
+    getJSON('https://get.geojs.io/v1/ip/geo.json', function (g) {
+      getJSON('https://api.open-meteo.com/v1/forecast?latitude=' + (+g.latitude).toFixed(1) + '&longitude=' + (+g.longitude).toFixed(1) + '&current=temperature_2m,weather_code', function (w) {
+        if (!w.current) return; var b = document.createElement('b'); b.textContent = Math.round(w.current.temperature_2m) + '\u00b0';
+        $('weather').textContent = ''; $('weather').appendChild(b); $('weather').appendChild(document.createTextNode(sky(w.current.weather_code)));
+      });
+    });
+  }
+
+  // Popular films from Stremio's public catalogue
+  function safe(u) { return /^https:\/\/[^"'()\\\s]+$/.test(u || '') ? u : ''; }
+  function loadFilms() {
+    getJSON('https://v3-cinemeta.strem.io/catalog/movie/top.json', function (j) {
+      films = (j.metas || []).filter(function (m) { return safe(m.poster); }).slice(0, 8); $('films').textContent = '';
+      films.forEach(function (m) { el('film', $('films')).style.backgroundImage = 'url("' + safe(m.poster) + '")'; });
+      $('fh').style.display = films.length ? 'block' : 'none'; draw(); if (row === 0 && films[0]) back(films[0]);
+    });
+  }
+  var shown = '';
+  function back(m) {
+    var u = safe(m.background); if (!u || u === shown) return; shown = u;
+    var i = new Image(); i.onload = function () { if (shown !== u) return; var a = front ? $('bg') : $('bg2'), b = front ? $('bg2') : $('bg'); a.style.backgroundImage = 'url("' + u + '")'; a.style.opacity = 1; b.style.opacity = 0; front = front ? 0 : 1; }; i.src = u;
+  }
+
+  // TizenTube is another TizenBrew add-on: ask TizenBrew for it, the same way its own menu does
+  function connect() {
+    try { ws = new WebSocket('ws://localhost:8081'); } catch (e) { return; }
+    ws.onopen = function () { ws.send(JSON.stringify({ type: 4 })); };
+    ws.onmessage = function (e) {
+      var m; try { m = JSON.parse(e.data); } catch (x) { return; } if (m.type !== 4) return;
+      if (!m.payload) return setTimeout(function () { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 4 })); }, 500);
+      m.payload.forEach(function (p) { if (/tizentube/i.test(p.fullName) && p.appPath) tube = p; });
+    };
+  }
+
+  function open(id, name) {
+    if (busy) return; if (!onTV) return toast('Preview: this opens ' + name + ' on the TV');
+    if (id === 'tube') {
+      if (!tube || !ws || ws.readyState !== 1) return toast('TizenTube is not ready yet. Try again in a few seconds.');
+      (tube.keys || []).forEach(function (k) { try { tizen.tvinputdevice.registerKey(k); } catch (e) {} });
+      ws.send(JSON.stringify({ type: 5, payload: tube })); if (!tube.evaluateScriptOnDocumentStart) location.href = tube.appPath; return;
+    }
+    busy = true; toast('Opening ' + name + '\u2026', 30000);
+    var x = new XMLHttpRequest(); x.open('POST', API + '/open/' + id); x.timeout = 32000;
+    x.onloadend = function () { busy = false; var j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} if (j.ok) $('toast').style.display = 'none'; else toast(j.error || name + ' did not open. Try again.'); };
+    x.send();
+  }
+
+  function draw() {
+    [$('apps').children, $('films').children].forEach(function (list, r) { for (var i = 0; i < list.length; i++) list[i].className = (r ? 'film' : 'tile') + (r === row && i === col[r] ? ' on' : ''); });
+    var a = APPS[col[0]], f = films[col[1]];
+    if (row === 0) { $('title').textContent = a.name; $('sub').textContent = a.sub; }
+    else { $('title').textContent = f.name; $('sub').textContent = [f.releaseInfo, f.imdbRating ? 'IMDb ' + f.imdbRating : '', (f.genres || f.genre || []).slice(0, 3).join(', ')].filter(Boolean).join('  \u00b7  '); back(f); }
+  }
+  document.addEventListener('keydown', function (e) {
+    var k = e.keyCode, len = row ? films.length : APPS.length;
+    if (k === 37) col[row] = Math.max(0, col[row] - 1); else if (k === 39) col[row] = Math.min(len - 1, col[row] + 1);
+    else if (k === 38) row = 0; else if (k === 40) { if (films.length) row = 1; }
+    else if (k === 13) { if (row) open('stremio', 'Stremio'); else open(APPS[col[0]].id, APPS[col[0]].name); }
+    else if (k === 10009 || k === 27) { if (row) row = 0; else history.back(); } else return;
+    e.preventDefault(); draw();
+  });
+
+  APPS.forEach(function (a) { var t = el('tile', $('apps')), n = document.createElement('strong'), s = document.createElement('span'); t.style.background = a.bg; t.style.color = a.fg; n.textContent = a.name; s.textContent = a.sub; t.appendChild(n); t.appendChild(s); });
+  draw(); tick(); setInterval(tick, 5000); weather(); setInterval(weather, 1800000); loadFilms(); if (onTV) connect();
+})();
+</script></body></html>
