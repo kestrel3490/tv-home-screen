@@ -1,6 +1,6 @@
 {
   "name": "tv-home-screen",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "My own TV home screen: Xbox, YouTube without ads, Stremio, clock and weather.",
   "packageType": "app",
   "appName": "Home",
