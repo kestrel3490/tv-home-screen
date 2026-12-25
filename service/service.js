@@ -1,7 +1,7 @@
 /* Runs on the TV inside TizenBrew. Lets the home screen open apps and switch to HDMI.
    Only reachable from the TV itself (127.0.0.1). Written for old Node versions. */
 var http = require('http'), tls = require('tls'), fs = require('fs'), crypto = require('crypto');
-var VERSION = '1.2.0', TIZENBREW = 'xvvl3S1bvH.TizenBrewStandalone', VIEWER = 'org.tizen.tv-viewer';
+var VERSION = '2.0.0', TIZENBREW = 'xvvl3S1bvH.TizenBrewStandalone', VIEWER = 'org.tizen.tv-viewer';
 var PORT = 8097, TOKEN_FILE = '/home/owner/share/tv-home-token.json';
 var ORIGINS = ['http://127.0.0.1:8081', 'http://localhost:8081'];
 // For each app: the ids to try inside the TV, and the id for the TV's network service (the backup way)
@@ -46,12 +46,15 @@ function comeBack(ids, home) {
     }, function () {}); } catch (e) {}
   })();
 }
-function goHome(home) {
-  var cut = home.indexOf('/'), data = JSON.stringify({ moduleType: home.slice(0, cut), moduleName: home.slice(cut + 1), args: '' });
+function goHome(home) { openModule(home, function () {}); }
+/* Ask TizenBrew itself to open one of its add-ons. TizenTube needs this: opened from another add-on's page,
+   TizenBrew does not add the ad blocker. */
+function openModule(name, done) {
+  var cut = name.indexOf('/'), data = JSON.stringify({ moduleType: name.slice(0, cut), moduleName: name.slice(cut + 1), args: '' });
   try {
     tizen.application.launchAppControl(new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/view', null, null, null,
-      [new tizen.ApplicationControlData('module', [data])]), TIZENBREW, function () {}, function () {});
-  } catch (e) {}
+      [new tizen.ApplicationControlData('module', [data])]), TIZENBREW, function () { done(null); }, function () { done('TizenBrew did not answer'); });
+  } catch (e) { done('TizenBrew did not answer'); }
 }
 function viaNetwork(id, mayAsk, done) {
   var over = false; function end(err) { if (!over) { over = true; done(err); } }
@@ -130,6 +133,7 @@ var server = http.createServer(function (req, res) {
   var part = req.url.split('?home='), home = '';
   try { home = decodeURIComponent(part[1] || ''); } catch (e) {}
   if (!/^(gh|npm)\/[\w.@\/-]{3,120}$/.test(home)) home = '';
+  if (part[0] === '/open/tube') { watching++; return openModule('npm/@foxreis/tizentube', result); }
   if (part[0] === '/open/xbox') { watching++; return openXbox(result); }
   var m = /^\/open\/([a-z]+)$/.exec(part[0]);
   if (m && APPS.hasOwnProperty(m[1])) return openApp(APPS[m[1]], function (err) { result(err); if (!err) comeBack(APPS[m[1]].ids, home); });
